@@ -42,11 +42,25 @@ def create_comment_tools(app_name: str, file_id_param: str):
             """Read all comments from a Google Document."""
             return await _read_comments_impl(service, app_name, document_id)
 
-        @require_google_service("drive", "drive_file")
-        @handle_http_errors(create_func_name, service_type="drive")
-        async def create_comment(service, user_google_email: str, document_id: str, comment_content: str) -> str:
-            """Create a new comment on a Google Document."""
-            return await _create_comment_impl(service, app_name, document_id, comment_content)
+                @require_google_service("drive", "drive_file")
+                @handle_http_errors(create_func_name, service_type="drive")
+                async def create_comment(
+                        service, user_google_email: str, document_id: str, comment_content: str,
+                        anchor: dict = None
+                ) -> str:
+                        """
+                        Create a new comment on a Google Document.
+                        Optionally attach to a specific text selection using the anchor property.
+                        The anchor should be a dict matching the Google Drive API format, e.g.:
+                                {
+                                    "r": "REVISION_ID",
+                                    "a": [
+                                        {"line": {"n": 12, "l": 3}},
+                                        {"line": {"n": 18, "l": 1}}
+                                    ]
+                                }
+                        """
+                        return await _create_comment_impl(service, app_name, document_id, comment_content, anchor=anchor)
 
         @require_google_service("drive", "drive_file")
         @handle_http_errors(reply_func_name, service_type="drive")
@@ -180,25 +194,33 @@ async def _read_comments_impl(service, app_name: str, file_id: str) -> str:
     return "\\n".join(output)
 
 
-async def _create_comment_impl(service, app_name: str, file_id: str, comment_content: str) -> str:
-    """Implementation for creating a comment on any Google Workspace file."""
+import json
+
+async def _create_comment_impl(service, app_name: str, file_id: str, comment_content: str, anchor: dict = None) -> str:
+    """
+    Implementation for creating a comment on any Google Workspace file.
+    Optionally attach to a specific text selection using the anchor property.
+    """
     logger.info(f"[create_{app_name}_comment] Creating comment in {app_name} {file_id}")
 
     body = {"content": comment_content}
+    if anchor is not None:
+        # Serialize anchor dict to JSON string as required by API
+        body["anchor"] = json.dumps(anchor)
 
     comment = await asyncio.to_thread(
         service.comments().create(
             fileId=file_id,
             body=body,
-            fields="id,content,author,createdTime,modifiedTime"
+            fields="id,content,author,createdTime,modifiedTime,anchor"
         ).execute
     )
 
     comment_id = comment.get('id', '')
     author = comment.get('author', {}).get('displayName', 'Unknown')
     created = comment.get('createdTime', '')
-
-    return f"Comment created successfully!\\nComment ID: {comment_id}\\nAuthor: {author}\\nCreated: {created}\\nContent: {comment_content}"
+    anchor_info = f"\nAnchor: {comment.get('anchor', '')}" if anchor is not None else ""
+    return f"Comment created successfully!\nComment ID: {comment_id}\nAuthor: {author}\nCreated: {created}\nContent: {comment_content}{anchor_info}"
 
 
 async def _reply_to_comment_impl(service, app_name: str, file_id: str, comment_id: str, reply_content: str) -> str:
